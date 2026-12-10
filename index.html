@@ -621,21 +621,11 @@ function rr(ctx, x, y, w, h, r){
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-function drawBlock(ctx, px, py, size, type, ghost){
+function drawBlock(ctx, px, py, size, type){
   var col = COLORS[type];
   var gap = Math.max(1, size * 0.055);
   var x = px + gap, y = py + gap, w = size - gap * 2, h = w;
   var rad = Math.max(2, size * 0.2);
-  if (ghost){
-    ctx.globalAlpha = 0.13;
-    ctx.fillStyle = col.base;
-    rr(ctx, x, y, w, h, rad); ctx.fill();
-    ctx.globalAlpha = 0.65;
-    ctx.strokeStyle = col.base; ctx.lineWidth = Math.max(1.2, size * 0.07);
-    rr(ctx, x, y, w, h, rad); ctx.stroke();
-    ctx.globalAlpha = 1;
-    return;
-  }
   var grad = ctx.createLinearGradient(x, y, x + w * 0.3, y + h);
   grad.addColorStop(0, col.light);
   grad.addColorStop(0.45, col.base);
@@ -682,7 +672,7 @@ function draw(){
 
   /* 已落下 */
   for (var y = 0; y < ROWS; y++) for (var x = 0; x < COLS; x++){
-    if (board[y][x]) drawBlock(ctx, x * cellPx, y * cellPx, cellPx, board[y][x], false);
+    if (board[y][x]) drawBlock(ctx, x * cellPx, y * cellPx, cellPx, board[y][x]);
   }
 
   /* 消行闪光 */
@@ -692,14 +682,8 @@ function draw(){
     clearingRows.forEach(function(ry){ ctx.fillRect(0, ry * cellPx, boardW, cellPx); });
   }
 
-  /* 幽灵投影 + 当前方块 */
+  /* 当前方块 */
   if (current && state !== 'gameover'){
-    var gyy = ghostY(current);
-    if (gyy !== current.y){
-      cellsOf(current.type, current.rot, current.x, gyy).forEach(function(c){
-        if (c.y >= 0) drawBlock(ctx, c.x * cellPx, c.y * cellPx, cellPx, current.type, true);
-      });
-    }
     var cells = cellsOf(current.type, current.rot, current.x, current.y);
     ctx.save();
     ctx.shadowColor = COLORS[current.type].base;
@@ -707,7 +691,7 @@ function draw(){
     cells.forEach(function(c){
       if (c.y >= 0){
         ctx.shadowBlur = cellPx * 0.55;
-        drawBlock(ctx, c.x * cellPx, c.y * cellPx, cellPx, current.type, false);
+        drawBlock(ctx, c.x * cellPx, c.y * cellPx, cellPx, current.type);
         ctx.shadowBlur = 0;
       }
     });
@@ -744,7 +728,7 @@ function drawPreviewPiece(ctx, type, cx, cy, cell, alpha){
   t.cells.forEach(function(c){
     var px = cx + (c.x - t.minX) * cell - (t.w * cell) / 2;
     var py = cy + (c.y - t.minY) * cell - (t.h * cell) / 2;
-    drawBlock(ctx, px, py, cell, type, false);
+    drawBlock(ctx, px, py, cell, type);
   });
   ctx.restore();
 }
