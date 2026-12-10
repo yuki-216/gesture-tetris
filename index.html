@@ -418,9 +418,9 @@ var sfx = {
 };
 
 /* ================= 背景音乐（合成循环，速度随堆叠高度） =================
-   高度 0 → 78 BPM，堆得越高略快，封顶 116 BPM，且速度平滑过渡不突变；
+   高度 0 → 72 BPM，堆得越高略快，封顶 102 BPM，且速度平滑过渡不突变；
    Am–F–C–G 四小节低音线 + 弱拍碎音拨弦，暂停/结束/静音时自动停。 */
-var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 78;
+var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 72;
 var MUSIC_ROOTS = [110, 87.31, 130.81, 98]; /* A2 / F2 / C3 / G2 */
 var MUSIC_MELODY = [0, 3, 5, 7, 5, 3, 2, 3]; /* 小调五声音阶偏移（半音） */
 function stackHeight(){
@@ -430,7 +430,7 @@ function stackHeight(){
   return 0;
 }
 function bpmForHeight(h){
-  return Math.min(78 + h * 2, 116);
+  return Math.min(72 + h * 1.5, 102);
 }
 function scheduleMusicStep(step, t, stepDur){
   var s = step % 8;
@@ -443,12 +443,12 @@ function scheduleMusicStep(step, t, stepDur){
 function startMusic(){
   if (!audioCtx || muted || musicTimer) return;
   musicStep = 0;
-  musicBpm = 78;
+  musicBpm = 72;
   musicNextTime = audioCtx.currentTime + 0.06;
   musicTimer = setInterval(function(){
     if (!audioCtx) return;
-    /* 速度向目标值平滑靠近（约 1 秒时间常数），避免高度变化时节奏突跳 */
-    musicBpm += (bpmForHeight(stackHeight()) - musicBpm) * 0.08;
+    /* 速度向目标值平滑靠近（约 2 秒时间常数），避免高度变化时节奏突跳 */
+    musicBpm += (bpmForHeight(stackHeight()) - musicBpm) * 0.04;
     while (musicNextTime < audioCtx.currentTime + 0.18){
       var stepDur = 30 / musicBpm;
       scheduleMusicStep(musicStep, musicNextTime, stepDur);
