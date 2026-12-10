@@ -364,7 +364,7 @@ try { muted = localStorage.getItem('gesture-tetris-muted') === '1'; } catch(e){}
 
 var state = 'ready'; /* ready | playing | paused | gameover */
 var clearingRows = null, clearTimer = 0;
-var dropAcc = 0, lockTimer = 0, lockResets = 0;
+var dropAcc = 0, lockTimer = 0, lockResets = 0, prevSoft = false;
 var softKey = false, softGesture = false;
 var particles = [];
 
@@ -460,7 +460,7 @@ function spawn(forcedType){
     }
   }
   current = piece;
-  dropAcc = 0; lockTimer = 0; lockResets = 0;
+  dropAcc = 0; lockTimer = 0; lockResets = 0; prevSoft = false;
   drawPreviews();
   return true;
 }
@@ -572,7 +572,7 @@ function gravityMs(){
   return Math.max(sec, 0.02) * 1000;
 }
 function softMs(){
-  return Math.max(16, Math.min(gravityMs() / 20, 50));
+  return Math.max(33, Math.min(gravityMs() / 20, 50));
 }
 function isSoftDropping(){ return softKey || softGesture; }
 
@@ -813,7 +813,7 @@ function startGame(){
   current = null;
   score = 0; lines = 0; level = 1; combo = -1; b2b = false;
   clearingRows = null; clearTimer = 0;
-  dropAcc = 0; lockTimer = 0; lockResets = 0;
+  dropAcc = 0; lockTimer = 0; lockResets = 0; prevSoft = false;
   softKey = false; softGesture = false;
   particles = [];
   gesture = null;
@@ -874,6 +874,17 @@ if (muted) $('soundBtn').classList.add('is-muted');
    长按（停留≥220ms）→ 按住期间加速下落，松手停止
 ====================================================== */
 var gesture = null;
+/* 手指停稳 220ms 后进入长按加速；移动超过 6px 会重新计时 */
+function armLongPress(){
+  clearTimeout(gesture.longTimer);
+  var id = gesture.id;
+  gesture.longTimer = setTimeout(function(){
+    if (state === 'playing' && gesture && gesture.id === id){
+      gesture.longActive = true;
+      softGesture = true;
+    }
+  }, 220);
+}
 boardWrap.addEventListener('pointerdown', function(e){
   ensureAudio();
   if (state !== 'playing' || gesture) return;
@@ -887,17 +898,12 @@ boardWrap.addEventListener('pointerdown', function(e){
     centerX: rect.left + rect.width / 2,
     appliedX: 0,
     maxDist: 0,
+    lastX: e.clientX, lastY: e.clientY,
     longActive: false,
     longTimer: 0,
     pieceId: current ? current.id : -1
   };
-  /* 长按加速：停留超过 220ms 且基本没移动 → 按住期间加速下落 */
-  gesture.longTimer = setTimeout(function(){
-    if (state === 'playing' && gesture && gesture.id === e.pointerId && gesture.maxDist < cellPx){
-      gesture.longActive = true;
-      softGesture = true;
-    }
-  }, 220);
+  armLongPress();
   e.preventDefault();
 });
 boardWrap.addEventListener('pointermove', function(e){
@@ -913,6 +919,13 @@ boardWrap.addEventListener('pointermove', function(e){
   if (dist > cellPx){
     clearTimeout(gesture.longTimer);
     if (gesture.longActive){ gesture.longActive = false; softGesture = false; }
+  }
+
+  /* 手指移动超过 6px → 重新计时，停稳 220ms 后再进入长按加速 */
+  var mdx = e.clientX - gesture.lastX, mdy = e.clientY - gesture.lastY;
+  if (mdx * mdx + mdy * mdy > 36){
+    gesture.lastX = e.clientX; gesture.lastY = e.clientY;
+    if (!gesture.longActive) armLongPress();
   }
 
   if (state === 'playing' && current && !clearingRows){
@@ -998,6 +1011,9 @@ function loop(now){
       } else {
         lockTimer = 0;
         var soft = isSoftDropping();
+        /* 刚进入加速下落时清零重力累积，避免把常速攒下的时间一次性兑换成瞬间直落 */
+        if (soft && !prevSoft) dropAcc = 0;
+        prevSoft = soft;
         var interval = soft ? softMs() : gravityMs();
         dropAcc += dt;
         var guard = 0;
