@@ -365,6 +365,7 @@ var clearingRows = null, clearTimer = 0;
 var dropAcc = 0, lockTimer = 0, lockResets = 0, prevSoft = false;
 var softKey = false, softGesture = false;
 var particles = [];
+var lastWarn = 0;
 
 var cellPx = 20, boardW = 200, boardH = 400, boardBg = null;
 var nextW = 80, nextH = 40;
@@ -397,12 +398,65 @@ function tone(freq, dur, type, vol, delay, slideTo){
 var sfx = {
   move:  function(){ var n = performance.now(); if (n - lastMoveSfx < 35) return; lastMoveSfx = n; tone(190, 0.03, 'sine', 0.012); },
   rotate:function(){ tone(330, 0.045, 'sine', 0.03); },
+  kick:  function(){ tone(210, 0.06, 'square', 0.03, 0, 320); tone(420, 0.05, 'sine', 0.02, 0.03); },
+  spawn: function(){ tone(720, 0.025, 'sine', 0.01); },
   lock:  function(){ tone(135, 0.07, 'triangle', 0.05); },
-  clear: function(){ [523,659,784].forEach(function(f,i){ tone(f, 0.09, 'square', 0.03, i * 0.045); }); },
+  clear: function(comboLv, n){
+    var f = 523 * Math.pow(1.059463, Math.min(Math.max(comboLv || 0, 0), 12));
+    var notes = [f, f * 1.26, f * 1.5];
+    if (n >= 3) notes.push(f * 2);
+    notes.forEach(function(x, i){ tone(x, 0.09, 'square', 0.03, i * 0.045); });
+  },
   tetris:function(){ [523,659,784,1046,1319].forEach(function(f,i){ tone(f, 0.12, 'square', 0.035, i * 0.055); }); },
   level: function(){ [392,523,659,784].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.07); }); },
+  start: function(){ [262,392,523,659].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.06); }); },
+  pause: function(){ tone(440, 0.07, 'sine', 0.035); tone(330, 0.09, 'sine', 0.035, 0.07); },
+  resume:function(){ tone(330, 0.07, 'sine', 0.035); tone(440, 0.09, 'sine', 0.035, 0.07); },
+  record:function(){ [523,659,784,1046].forEach(function(f,i){ tone(f, 0.11, 'square', 0.035, i * 0.07); }); tone(1318, 0.16, 'sine', 0.03, 0.3); },
+  warn:  function(){ tone(740, 0.08, 'sine', 0.022); tone(740, 0.08, 'sine', 0.018, 0.12); },
   over:  function(){ [440,349,262,196].forEach(function(f,i){ tone(f, 0.18, 'triangle', 0.045, i * 0.14); }); }
 };
+
+/* ================= 背景音乐（合成循环，速度随堆叠高度） =================
+   高度 0 → 88 BPM，堆得越高越快，封顶 180 BPM；
+   Am–F–C–G 四小节低音线 + 弱拍碎音拨弦，暂停/结束/静音时自动停。 */
+var musicTimer = null, musicNextTime = 0, musicStep = 0;
+var MUSIC_ROOTS = [110, 87.31, 130.81, 98]; /* A2 / F2 / C3 / G2 */
+var MUSIC_MELODY = [0, 3, 5, 7, 5, 3, 2, 3]; /* 小调五声音阶偏移（半音） */
+function stackHeight(){
+  for (var y = 0; y < ROWS; y++){
+    for (var x = 0; x < COLS; x++) if (board[y][x]) return ROWS - y;
+  }
+  return 0;
+}
+function bpmForHeight(h){
+  return Math.min(88 + h * 5, 180);
+}
+function scheduleMusicStep(step, t, stepDur){
+  var s = step % 8;
+  var root = MUSIC_ROOTS[Math.floor(step / 8) % 4];
+  var delay = Math.max(0, t - audioCtx.currentTime);
+  if (s % 2 === 0) tone(s === 4 ? root * 1.5 : root, stepDur * 0.95, 'sine', 0.045, delay);
+  if (s % 2 === 1) tone(root * 2 * Math.pow(2, MUSIC_MELODY[s] / 12), stepDur * 0.8, 'triangle', 0.015, delay);
+  if (s === 7) tone(root * 4, stepDur * 0.5, 'sine', 0.007, delay);
+}
+function startMusic(){
+  if (!audioCtx || muted || musicTimer) return;
+  musicStep = 0;
+  musicNextTime = audioCtx.currentTime + 0.06;
+  musicTimer = setInterval(function(){
+    if (!audioCtx) return;
+    while (musicNextTime < audioCtx.currentTime + 0.18){
+      var stepDur = 30 / bpmForHeight(stackHeight());
+      scheduleMusicStep(musicStep, musicNextTime, stepDur);
+      musicNextTime += stepDur;
+      musicStep++;
+    }
+  }, 80);
+}
+function stopMusic(){
+  if (musicTimer){ clearInterval(musicTimer); musicTimer = null; }
+}
 
 /* ================= 随机与生成（7-bag） ================= */
 function refillBag(){
@@ -453,6 +507,7 @@ function spawn(forcedType){
   }
   current = piece;
   dropAcc = 0; lockTimer = 0; lockResets = 0; prevSoft = false;
+  sfx.spawn();
   drawPreviews();
   return true;
 }
@@ -483,7 +538,8 @@ function rotate(dir){
     var ny = current.y - kicks[i][1]; /* wiki dy 向上 → 屏幕取负 */
     if (!isColliding(current.type, to, nx, ny)){
       current.rot = to; current.x = nx; current.y = ny;
-      sfx.rotate(); afterMove();
+      if (i > 0) sfx.kick(); else sfx.rotate();
+      afterMove();
       return true;
     }
   }
@@ -543,7 +599,7 @@ function finishClear(){
   if (score > best){ best = score; try { localStorage.setItem('gesture-tetris-best', String(best)); } catch(e){} }
 
   if (isTetris){ sfx.tetris(); showToast('TETRIS!', '+' + pts.toLocaleString() + (wasB2b ? ' · 背靠背' : '')); }
-  else { sfx.clear(); showToast('+' + pts.toLocaleString(), combo > 0 ? '连击 x' + combo : (n >= 3 ? n + ' 行消除' : '')); }
+  else { sfx.clear(combo, n); showToast('+' + pts.toLocaleString(), combo > 0 ? '连击 x' + combo : (n >= 3 ? n + ' 行消除' : '')); }
   if (leveled){ sfx.level(); setTimeout(function(){ showToast('LEVEL ' + level, '速度提升'); }, 650); }
   updateHUD();
   spawnNext();
@@ -636,6 +692,10 @@ function draw(){
     var pulse = 0.05 + 0.025 * Math.sin(performance.now() / 220);
     ctx.fillStyle = 'rgba(239,68,68,' + pulse.toFixed(3) + ')';
     ctx.fillRect(0, 0, boardW, (6 - topRow) * cellPx);
+    if (topRow < 4){
+      var nw = performance.now();
+      if (nw - lastWarn > 950){ lastWarn = nw; sfx.warn(); }
+    }
   }
 
   /* 已落下 */
@@ -790,27 +850,38 @@ function startGame(){
   updateHUD();
   spawnNext();
   drawPreviews();
+  sfx.start();
+  stopMusic();
+  startMusic();
 }
 function pauseGame(){
   if (state !== 'playing') return;
   state = 'paused';
   softGesture = false; softKey = false;
+  stopMusic();
+  sfx.pause();
   showOverlay('paused');
 }
 function resumeGame(){
   if (state !== 'paused') return;
   state = 'playing';
+  sfx.resume();
+  startMusic();
   hideOverlay();
 }
 function gameOver(){
   if (state === 'gameover') return;
+  stopMusic();
   state = 'gameover';
   current = null;
   softGesture = false; softKey = false;
-  sfx.over();
   if (score > best){
     best = score;
     try { localStorage.setItem('gesture-tetris-best', String(best)); } catch(e){}
+    sfx.record();
+    setTimeout(function(){ sfx.over(); }, 420);
+  } else {
+    sfx.over();
   }
   updateHUD();
   setTimeout(function(){ if (state === 'gameover') showOverlay('gameover'); }, 450);
@@ -821,7 +892,8 @@ $('soundBtn').addEventListener('click', function(){
   muted = !muted;
   try { localStorage.setItem('gesture-tetris-muted', muted ? '1' : '0'); } catch(e){}
   this.classList.toggle('is-muted', muted);
-  if (!muted){ ensureAudio(); sfx.rotate(); }
+  if (muted){ stopMusic(); }
+  else { ensureAudio(); sfx.rotate(); if (state === 'playing') startMusic(); }
 });
 $('pauseBtn').addEventListener('click', function(){
   this.blur();
