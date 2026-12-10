@@ -2,6 +2,8 @@
 
 <img src="preview.png" alt="游戏界面预览" width="320">
 
+**在线试玩：[https://yuki-216.github.io/gesture-tetris/](https://yuki-216.github.io/gesture-tetris/)**（GitHub Pages 静态部署，手机竖屏全屏最佳）
+
 一款为**手机竖屏**设计的网页俄罗斯方块：没有摇杆、没有操作按钮，全部靠手指在棋盘上拖动、点按、滑动完成。单个 `index.html` 文件、无任何外部依赖，直接放到 GitHub Pages 即可上线。
 
 ## 操作方式（全手势）
@@ -32,7 +34,7 @@
 1. 在 GitHub 新建一个仓库，把本目录的 `index.html`（以及本 README、`preview.png`、`.nojekyll`）推到仓库**根目录**。注意文件名必须是小写 `index.html`。
 2. 打开仓库 **Settings → Pages**。
 3. 在「Build and deployment」里：Source 选 **Deploy from a branch**，Branch 选 `main`，文件夹选 **`/ (root)`**，点 Save。
-4. 等约 1 分钟，页面顶部会给出访问地址：`https://<用户名>.github.io/<仓库名>/`，用手机打开即可；在菜单里选「添加主屏幕」像 App 一样全屏玩。
+4. 等约 1 分钟即可访问：[https://yuki-216.github.io/gesture-tetris/](https://yuki-216.github.io/gesture-tetris/)（仓库主页 About 区也挂着这个地址），用手机打开即可；在菜单里选「添加主屏幕」像 App 一样全屏玩。
 
 本地预览：直接双击 `index.html` 用浏览器打开，或在目录下运行 `python -m http.server 8000` 后访问 `http://localhost:8000`。
 
