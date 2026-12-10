@@ -71,10 +71,10 @@ header{
 .icon-btn .ic-off{display:none}
 .icon-btn.is-muted .ic-on{display:none}
 .icon-btn.is-muted .ic-off{display:block}
-/* ---------- 顶部面板行：暂存 / 数据 / 下一个 ---------- */
+/* ---------- 顶部面板行：数据 / 下一个 ---------- */
 #topRow{
   height:var(--toprow-h);flex:0 0 auto;
-  display:grid;grid-template-columns:104px 1fr 104px;gap:8px;
+  display:grid;grid-template-columns:1fr 104px;gap:8px;
 }
 .panel{
   background:var(--panel);border:1px solid var(--panel-line);border-radius:var(--radius);
@@ -86,8 +86,6 @@ header{
 .panel .p-title{font-size:10px;font-weight:700;letter-spacing:.22em;color:#aeb6d8}
 .panel .p-title b{color:var(--muted);font-weight:600;letter-spacing:.08em;font-size:9px;margin-left:3px}
 .panel canvas{flex:1 1 auto;width:100%;min-height:0;display:block}
-#holdPanel{cursor:pointer}
-#holdPanel:active{border-color:rgba(34,211,238,.55)}
 .stats-panel{display:grid;grid-template-columns:repeat(3,1fr);align-items:center;padding:6px 2px}
 .stat{text-align:center;line-height:1.15;min-width:0}
 .stat + .stat{border-left:1px solid rgba(255,255,255,.07)}
@@ -192,7 +190,7 @@ header{
 }
 /* 桌面宽屏时把提示放宽一点 */
 @media (min-width:560px){
-  #topRow{grid-template-columns:120px 1fr 120px}
+  #topRow{grid-template-columns:1fr 120px}
 }
 </style>
 </head>
@@ -229,11 +227,6 @@ header{
   </header>
 
   <div id="topRow">
-    <section class="panel" id="holdPanel" title="点按暂存（或上滑）">
-      <div class="p-head"><span class="p-title">暂存<b>HOLD</b></span></div>
-      <canvas id="holdCanvas"></canvas>
-    </section>
-
     <section class="panel stats-panel" aria-label="等级 消行 最高分">
       <div class="stat"><div class="lab">等级</div><div class="val" id="levelVal">1</div></div>
       <div class="stat"><div class="lab">消行</div><div class="val" id="linesVal">0</div></div>
@@ -268,25 +261,21 @@ header{
         </div>
         <ul class="ov-guide" id="ovGuide">
           <li><span class="g">左右拖</span><span>方块跟着手指移动</span></li>
-          <li><span class="g">点按</span><span>顺时针旋转</span></li>
-          <li><span class="g">长按</span><span>逆时针旋转</span></li>
-          <li><span class="g">慢滑下</span><span>柔降（按住下拖加速）</span></li>
-          <li><span class="g">快滑下</span><span>硬降，直接落到底</span></li>
-          <li><span class="g">快滑上</span><span>暂存方块，与上一个互换</span></li>
+          <li><span class="g">点左半</span><span>顺时针旋转</span></li>
+          <li><span class="g">点右半</span><span>直接下坠，落到底</span></li>
+          <li><span class="g">长按</span><span>按住加速下落，松手停</span></li>
         </ul>
         <button class="ov-btn" id="ovBtn">开始游戏</button>
-        <p class="ov-tip" id="ovTip">电脑可用方向键 / 空格 / Z X C 操作</p>
+        <p class="ov-tip" id="ovTip">电脑可用方向键 / 空格操作</p>
       </div>
     </div>
   </main>
 
   <footer id="hints">
     <span class="chip"><b>拖动</b> 移动</span>
-    <span class="chip"><b>点按</b> 旋转</span>
-    <span class="chip"><b>长按</b> 逆时针</span>
-    <span class="chip"><b>下拉</b> 柔降</span>
-    <span class="chip"><b>快滑↓</b> 硬降</span>
-    <span class="chip"><b>快滑↑</b> 暂存</span>
+    <span class="chip"><b>点左半</b> 旋转</span>
+    <span class="chip"><b>点右半</b> 直落</span>
+    <span class="chip"><b>长按</b> 加速下落</span>
   </footer>
 </div>
 
@@ -356,7 +345,6 @@ function kicksFor(type, from, to){
 /* ================= DOM ================= */
 function $(id){ return document.getElementById(id); }
 var boardWrap = $('boardWrap'), boardCanvas = $('board'), bctx = boardCanvas.getContext('2d');
-var holdCanvas = $('holdCanvas'), hctx = holdCanvas.getContext('2d');
 var nextCanvas = $('nextCanvas'), nctx = nextCanvas.getContext('2d');
 var scoreVal = $('scoreVal'), levelVal = $('levelVal'), linesVal = $('linesVal'), bestVal = $('bestVal');
 var toastEl = $('toast'), toastBig = toastEl.querySelector('.big'), toastSub = toastEl.querySelector('.sub');
@@ -368,7 +356,6 @@ var DPR = Math.min(window.devicePixelRatio || 1, 3);
 var board = [];
 var queue = [];
 var current = null, spawnSeq = 0;
-var holdType = null, canHold = true;
 var score = 0, lines = 0, level = 1, combo = -1, b2b = false;
 var best = 0;
 try { best = parseInt(localStorage.getItem('gesture-tetris-best') || '0', 10) || 0; } catch(e){}
@@ -382,7 +369,7 @@ var softKey = false, softGesture = false;
 var particles = [];
 
 var cellPx = 20, boardW = 200, boardH = 400, boardBg = null;
-var holdW = 80, holdH = 40, nextW = 80, nextH = 40;
+var nextW = 80, nextH = 40;
 
 function emptyBoard(){
   return Array.from({length: ROWS}, function(){ return new Array(COLS).fill(null); });
@@ -414,7 +401,6 @@ var sfx = {
   rotate:function(){ tone(330, 0.045, 'sine', 0.03); },
   lock:  function(){ tone(135, 0.07, 'triangle', 0.05); },
   hard:  function(){ tone(160, 0.13, 'sawtooth', 0.045, 0, 55); tone(80, 0.1, 'square', 0.03); },
-  hold:  function(){ tone(440, 0.06, 'sine', 0.035); tone(300, 0.09, 'sine', 0.035, 0.06); },
   clear: function(){ [523,659,784].forEach(function(f,i){ tone(f, 0.09, 'square', 0.03, i * 0.045); }); },
   tetris:function(){ [523,659,784,1046,1319].forEach(function(f,i){ tone(f, 0.12, 'square', 0.035, i * 0.055); }); },
   level: function(){ [392,523,659,784].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.07); }); },
@@ -496,10 +482,6 @@ function tryShift(dx){
   if (moveOnly(dx, 0)){ sfx.move(); afterMove(); return true; }
   return false;
 }
-function tryStepDown(scored){
-  if (moveOnly(0, 1)){ if (scored){ score += 1; updateHUD(); } return true; }
-  return false;
-}
 function rotate(dir){
   if (!current || clearingRows || current.type === 'O') return false;
   var from = current.rot, to = (from + dir + 4) % 4;
@@ -526,7 +508,6 @@ function lockPiece(){
   }
   sfx.lock();
   current = null;
-  canHold = true;
   softGesture = false;
   if (lockOut){ gameOver(); return; }
 
@@ -585,19 +566,6 @@ function hardDrop(){
   lockPiece();
   updateHUD();
 }
-function holdPiece(){
-  if (state !== 'playing' || !current || clearingRows || !canHold) return;
-  ensureAudio();
-  sfx.hold();
-  var curType = current.type;
-  var ok;
-  if (!holdType){ holdType = curType; ok = spawn(); }
-  else { var swap = holdType; holdType = curType; ok = spawn(swap); }
-  canHold = false;
-  if (!ok) gameOver();
-  drawPreviews();
-}
-
 /* ================= 速度 ================= */
 function gravityMs(){
   var sec = Math.pow(0.8 - (level - 1) * 0.007, level - 1);
@@ -782,13 +750,6 @@ function drawPreviewPiece(ctx, type, cx, cy, cell, alpha){
 }
 function drawPreviews(){
   ensureQueue();
-  /* HOLD */
-  hctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  hctx.clearRect(0, 0, holdW, holdH);
-  if (holdType){
-    var hc = Math.min(holdW / 4.6, holdH / 2.5);
-    drawPreviewPiece(hctx, holdType, holdW / 2, holdH / 2, hc, canHold ? 1 : 0.32);
-  }
   /* NEXT：前两个，第二个弱化 */
   nctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   nctx.clearRect(0, 0, nextW, nextH);
@@ -832,7 +793,7 @@ function showOverlay(kind){
     ovDesc.textContent = '没有按钮，全靠手指。在棋盘上拖动、点按、滑动即可操作。';
     ovStats.hidden = true;
     ovBtn.textContent = '开始游戏';
-    ovTip.textContent = '电脑可用方向键 / 空格 / Z X C 操作';
+    ovTip.textContent = '电脑可用方向键 / 空格操作';
     overlayAction = startGame;
   } else if (kind === 'paused'){
     ovTitle.innerHTML = '已<span class="thin">暂停</span>';
@@ -849,7 +810,7 @@ function showOverlay(kind){
     $('ovLines').textContent = String(lines);
     $('ovBest').textContent = best.toLocaleString();
     ovBtn.textContent = '再来一局';
-    ovTip.textContent = '小提示：长按可逆时针旋转，贴边旋转有踢墙辅助';
+    ovTip.textContent = '小提示：点左半边旋转、点右半边直落，贴边旋转有踢墙辅助';
     overlayAction = startGame;
   }
 }
@@ -866,7 +827,6 @@ function startGame(){
   board = emptyBoard();
   queue = [];
   current = null;
-  holdType = null; canHold = true;
   score = 0; lines = 0; level = 1; combo = -1; b2b = false;
   clearingRows = null; clearTimer = 0;
   dropAcc = 0; lockTimer = 0; lockResets = 0;
@@ -921,54 +881,55 @@ $('restartBtn').addEventListener('click', function(){
   this.blur();
   startGame();
 });
-/* 点按暂存面板 = 暂存（上滑的补充入口） */
-$('holdPanel').addEventListener('click', function(){ holdPiece(); });
 if (muted) $('soundBtn').classList.add('is-muted');
 
 /* ================= 手势（核心：无按钮操作） =================
-   左右拖动        → 相对移动（手指划多少格走多少格）
-   点按（<260ms）  → 顺时针旋转
-   长按（≥350ms）  → 逆时针旋转
-   慢速下拉        → 柔降（逐格下移计分 + 重力加速）
-   快速下甩        → 硬降
-   快速上甩        → 暂存（HOLD）
+   左右拖动          → 相对移动（手指划多少格走多少格）
+   点按棋盘左半边    → 顺时针旋转
+   点按棋盘右半边    →直接下坠（硬降落到底并锁定）
+   长按（停留≥220ms）→ 按住期间加速下落，松手停止
 ====================================================== */
 var gesture = null;
-function velFromSamples(samples, now){
-  var win = samples.filter(function(s){ return now - s.t <= 120; });
-  var first = (win.length ? win[0] : samples[0]);
-  var last = samples[samples.length - 1];
-  if (!first || !last || last.t - first.t < 16) return {vx: 0, vy: 0};
-  var dt = last.t - first.t;
-  return {vx: (last.x - first.x) / dt, vy: (last.y - first.y) / dt};
-}
 boardWrap.addEventListener('pointerdown', function(e){
   ensureAudio();
   if (state !== 'playing' || gesture) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   try { boardWrap.setPointerCapture(e.pointerId); } catch(err){}
+  var rect = boardCanvas.getBoundingClientRect();
   gesture = {
     id: e.pointerId,
     startX: e.clientX, startY: e.clientY,
     startTime: performance.now(),
-    samples: [{t: performance.now(), x: e.clientX, y: e.clientY}],
-    appliedX: 0, appliedY: 0,
+    centerX: rect.left + rect.width / 2,
+    appliedX: 0,
     maxDist: 0,
+    longActive: false,
+    longTimer: 0,
     pieceId: current ? current.id : -1
   };
+  /* 长按加速：停留超过 220ms 且基本没移动 → 按住期间加速下落 */
+  gesture.longTimer = setTimeout(function(){
+    if (state === 'playing' && gesture && gesture.id === e.pointerId && gesture.maxDist < cellPx){
+      gesture.longActive = true;
+      softGesture = true;
+    }
+  }, 220);
   e.preventDefault();
 });
 boardWrap.addEventListener('pointermove', function(e){
   if (!gesture || e.pointerId !== gesture.id) return;
   e.preventDefault();
-  var now = performance.now();
-  gesture.samples.push({t: now, x: e.clientX, y: e.clientY});
-  while (gesture.samples.length > 24) gesture.samples.shift();
 
   var dx = e.clientX - gesture.startX;
   var dy = e.clientY - gesture.startY;
   var dist = Math.sqrt(dx * dx + dy * dy);
   if (dist > gesture.maxDist) gesture.maxDist = dist;
+
+  /* 拖动距离明显超出格子范围 → 取消长按加速，转为拖动操作 */
+  if (dist > cellPx){
+    clearTimeout(gesture.longTimer);
+    if (gesture.longActive){ gesture.longActive = false; softGesture = false; }
+  }
 
   if (state === 'playing' && current && !clearingRows){
     /* 水平：按格量化跟随手指 */
@@ -979,50 +940,28 @@ boardWrap.addEventListener('pointermove', function(e){
       for (var i = 0; i < Math.abs(diffX); i++) tryShift(dirX);
       gesture.appliedX = stepX;
     }
-    /* 垂直：下拉逐格柔降（上拖只抵消计数，不上移方块） */
-    var stepY = Math.trunc(dy / cellPx);
-    if (stepY !== gesture.appliedY){
-      var diffY = stepY - gesture.appliedY;
-      if (diffY > 0){
-        for (var j = 0; j < diffY && current && !clearingRows; j++){
-          if (!tryStepDown(true)) break;
-        }
-      }
-      gesture.appliedY = stepY;
-    }
-    softGesture = dy > cellPx * 0.8;
   }
 });
 function endGesture(e, cancelled){
   if (!gesture || e.pointerId !== gesture.id) return;
   var g = gesture;
   gesture = null;
+  clearTimeout(g.longTimer);
   softGesture = false;
-  if (cancelled) return;
+  if (cancelled || g.longActive) return; /* 长按加速期间松手不触发点按 */
   if (state !== 'playing' || !current || clearingRows) return;
   if (current.id !== g.pieceId) return; /* 手势期间方块已换，点按类操作不误触新方块 */
 
-  var now = performance.now();
-  var dur = now - g.startTime;
-  var totalDx = e.clientX - g.startX;
-  var totalDy = e.clientY - g.startY;
-  var v = velFromSamples(g.samples, now);
-  var verticalDominant = Math.abs(totalDy) > Math.abs(totalDx) * 1.15;
-
-  if (dur >= 350 && g.maxDist < 16){
-    rotate(-1);                        /* 长按 → 逆时针 */
-  } else if (v.vy < -0.45 && totalDy < -36 && verticalDominant){
-    holdPiece();                       /* 快滑上 → 暂存 */
-  } else if (v.vy > 0.5 && totalDy > 36 && verticalDominant){
-    hardDrop();                        /* 快滑下 → 硬降 */
-  } else if (dur < 260 && g.maxDist < 16){
-    rotate(1);                         /* 点按 → 顺时针 */
+  var dur = performance.now() - g.startTime;
+  if (dur < 300 && g.maxDist < 16){
+    if (e.clientX < g.centerX) rotate(1); /* 点左半边 → 旋转 */
+    else hardDrop();                      /* 点右半边 → 直接下坠 */
   }
 }
 boardWrap.addEventListener('pointerup', function(e){ endGesture(e, false); });
 boardWrap.addEventListener('pointercancel', function(e){ endGesture(e, true); });
 boardWrap.addEventListener('lostpointercapture', function(e){
-  if (gesture && e.pointerId === gesture.id){ gesture = null; softGesture = false; }
+  if (gesture && e.pointerId === gesture.id){ clearTimeout(gesture.longTimer); gesture = null; softGesture = false; }
 });
 boardWrap.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
@@ -1045,9 +984,7 @@ document.addEventListener('keydown', function(e){
   else if (code === 'ArrowRight'){ tryShift(1); }
   else if (code === 'ArrowDown'){ softKey = true; }
   else if (code === 'ArrowUp' || code === 'KeyX'){ if (!e.repeat) rotate(1); }
-  else if (code === 'KeyZ'){ if (!e.repeat) rotate(-1); }
   else if (code === 'Space'){ if (!e.repeat) hardDrop(); }
-  else if (code === 'KeyC'){ if (!e.repeat) holdPiece(); }
   else if (code === 'KeyM'){ $('soundBtn').click(); }
 });
 document.addEventListener('keyup', function(e){
@@ -1112,8 +1049,6 @@ function resize(){
   boardBg.addColorStop(0.55, '#0a0e20');
   boardBg.addColorStop(1, '#080b18');
 
-  holdW = holdCanvas.clientWidth; holdH = holdCanvas.clientHeight;
-  if (holdW) fitCanvas(holdCanvas, hctx, holdW, holdH);
   nextW = nextCanvas.clientWidth; nextH = nextCanvas.clientHeight;
   if (nextW) fitCanvas(nextCanvas, nctx, nextW, nextH);
   drawPreviews();
