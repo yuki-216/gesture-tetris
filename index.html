@@ -71,6 +71,7 @@ header{
 .icon-btn .ic-off{display:none}
 .icon-btn.is-muted .ic-on{display:none}
 .icon-btn.is-muted .ic-off{display:block}
+.icon-btn.is-muted{opacity:.48}
 /* ---------- 顶部面板行：数据 / 下一个 ---------- */
 #topRow{
   height:var(--toprow-h);flex:0 0 auto;
@@ -213,9 +214,12 @@ header{
       <div class="val" id="scoreVal">0</div>
     </div>
     <div class="top-actions">
-      <button class="icon-btn" id="soundBtn" aria-label="声音开关">
+      <button class="icon-btn" id="sfxBtn" aria-label="效果音效开关">
         <svg class="ic-on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg>
         <svg class="ic-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6.5 9H3v6h3.5L11 19z" fill="currentColor" stroke="none"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
+      </button>
+      <button class="icon-btn" id="bgmBtn" aria-label="背景音乐开关">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18.5V6.2L19 4v11.5"/><circle cx="6.5" cy="18.5" r="2.5" fill="currentColor" stroke="none"/><circle cx="16.5" cy="15.5" r="2.5" fill="currentColor" stroke="none"/></svg>
       </button>
       <button class="icon-btn" id="pauseBtn" aria-label="暂停或继续">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1.2"/><rect x="14" y="4.5" width="4" height="15" rx="1.2"/></svg>
@@ -262,7 +266,7 @@ header{
         <ul class="ov-guide" id="ovGuide">
           <li><span class="g">左右拖</span><span>方块跟着手指移动</span></li>
           <li><span class="g">点按</span><span>任意位置点按即可旋转</span></li>
-          <li><span class="g">长按</span><span>按住加速下落，松手停</span></li>
+          <li style="grid-column:span 2"><span class="g">长按</span><span>按住加速下落，松手停</span></li>
         </ul>
         <button class="ov-btn" id="ovBtn">开始游戏</button>
         <p class="ov-tip" id="ovTip">电脑可用方向键操作</p>
@@ -357,8 +361,13 @@ var current = null, spawnSeq = 0;
 var score = 0, lines = 0, level = 1, combo = -1, b2b = false;
 var best = 0;
 try { best = parseInt(localStorage.getItem('gesture-tetris-best') || '0', 10) || 0; } catch(e){}
-var muted = false;
-try { muted = localStorage.getItem('gesture-tetris-muted') === '1'; } catch(e){}
+/* 效果音与背景乐分别静音；旧版单一静音偏好自动迁移到两边 */
+var sfxMuted = false, bgmMuted = false;
+try {
+  var legacyMuted = localStorage.getItem('gesture-tetris-muted') === '1';
+  sfxMuted = localStorage.getItem('gesture-tetris-sfx-muted') === '1' || (legacyMuted && localStorage.getItem('gesture-tetris-sfx-muted') === null);
+  bgmMuted = localStorage.getItem('gesture-tetris-bgm-muted') === '1' || (legacyMuted && localStorage.getItem('gesture-tetris-bgm-muted') === null);
+} catch(e){}
 
 var state = 'ready'; /* ready | playing | paused | gameover */
 var clearingRows = null, clearTimer = 0;
@@ -383,8 +392,8 @@ function ensureAudio(){
   }
   if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
 }
-function tone(freq, dur, type, vol, delay, slideTo){
-  if (!audioCtx || muted) return;
+function tone(freq, dur, type, vol, delay, slideTo, music){
+  if (!audioCtx || (music ? bgmMuted : sfxMuted)) return;
   var t0 = audioCtx.currentTime + (delay || 0);
   var o = audioCtx.createOscillator(), g = audioCtx.createGain();
   o.type = type || 'square';
@@ -436,12 +445,12 @@ function scheduleMusicStep(step, t, stepDur){
   var s = step % 8;
   var root = MUSIC_ROOTS[Math.floor(step / 8) % 4];
   var delay = Math.max(0, t - audioCtx.currentTime);
-  if (s % 2 === 0) tone(s === 4 ? root * 1.5 : root, stepDur * 0.95, 'sine', 0.045, delay);
-  if (s % 2 === 1) tone(root * 2 * Math.pow(2, MUSIC_MELODY[s] / 12), stepDur * 0.8, 'triangle', 0.015, delay);
-  if (s === 7) tone(root * 4, stepDur * 0.5, 'sine', 0.007, delay);
+  if (s % 2 === 0) tone(s === 4 ? root * 1.5 : root, stepDur * 0.95, 'sine', 0.045, delay, null, true);
+  if (s % 2 === 1) tone(root * 2 * Math.pow(2, MUSIC_MELODY[s] / 12), stepDur * 0.8, 'triangle', 0.015, delay, null, true);
+  if (s === 7) tone(root * 4, stepDur * 0.5, 'sine', 0.007, delay, null, true);
 }
 function startMusic(){
-  if (!audioCtx || muted || musicTimer) return;
+  if (!audioCtx || bgmMuted || musicTimer) return;
   musicStep = 0;
   musicBpm = 72;
   musicNextTime = audioCtx.currentTime + 0.06;
@@ -890,13 +899,20 @@ function gameOver(){
   setTimeout(function(){ if (state === 'gameover') showOverlay('gameover'); }, 450);
 }
 /* 顶栏按钮 */
-$('soundBtn').addEventListener('click', function(){
+$('sfxBtn').addEventListener('click', function(){
   this.blur();
-  muted = !muted;
-  try { localStorage.setItem('gesture-tetris-muted', muted ? '1' : '0'); } catch(e){}
-  this.classList.toggle('is-muted', muted);
-  if (muted){ stopMusic(); }
-  else { ensureAudio(); sfx.rotate(); if (state === 'playing') startMusic(); }
+  sfxMuted = !sfxMuted;
+  try { localStorage.setItem('gesture-tetris-sfx-muted', sfxMuted ? '1' : '0'); } catch(e){}
+  this.classList.toggle('is-muted', sfxMuted);
+  if (!sfxMuted){ ensureAudio(); sfx.rotate(); }
+});
+$('bgmBtn').addEventListener('click', function(){
+  this.blur();
+  bgmMuted = !bgmMuted;
+  try { localStorage.setItem('gesture-tetris-bgm-muted', bgmMuted ? '1' : '0'); } catch(e){}
+  this.classList.toggle('is-muted', bgmMuted);
+  if (bgmMuted){ stopMusic(); }
+  else if (state === 'playing'){ ensureAudio(); startMusic(); }
 });
 $('pauseBtn').addEventListener('click', function(){
   this.blur();
@@ -908,7 +924,8 @@ $('restartBtn').addEventListener('click', function(){
   this.blur();
   startGame();
 });
-if (muted) $('soundBtn').classList.add('is-muted');
+$('sfxBtn').classList.toggle('is-muted', sfxMuted);
+$('bgmBtn').classList.toggle('is-muted', bgmMuted);
 
 /* ================= 手势（核心：无按钮操作） =================
    左右拖动          → 相对移动（手指划多少格走多少格）
@@ -1018,7 +1035,8 @@ document.addEventListener('keydown', function(e){
   else if (code === 'ArrowRight'){ tryShift(1); }
   else if (code === 'ArrowDown'){ softKey = true; }
   else if (code === 'ArrowUp' || code === 'KeyX'){ if (!e.repeat) rotate(1); }
-  else if (code === 'KeyM'){ $('soundBtn').click(); }
+  else if (code === 'KeyM'){ $('sfxBtn').click(); }
+  else if (code === 'KeyB'){ $('bgmBtn').click(); }
 });
 document.addEventListener('keyup', function(e){
   if (e.code === 'ArrowDown') softKey = false;
