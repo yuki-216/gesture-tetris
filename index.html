@@ -535,6 +535,7 @@ function finishClear(){
   if (combo > 0) pts += 50 * combo * level;
   if (isTetris) b2b = true; else if (n > 0) b2b = false;
 
+  /* 得分只来自消行：纯放方块不计分 */
   score += pts; lines += n;
   var newLevel = Math.floor(lines / 10) + 1;
   var leveled = newLevel > level;
@@ -979,9 +980,8 @@ function loop(now){
         var guard = 0;
         while (dropAcc >= interval && guard++ < ROWS + 2){
           dropAcc -= interval;
-          if (moveOnly(0, 1)){
-            if (soft){ score += 1; updateHUD(); }
-          } else { dropAcc = 0; break; }
+          /* 纯放不加分：下落（含长按加速）只移动，不计分 */
+          if (!moveOnly(0, 1)){ dropAcc = 0; break; }
         }
       }
     }
