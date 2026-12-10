@@ -261,20 +261,18 @@ header{
         </div>
         <ul class="ov-guide" id="ovGuide">
           <li><span class="g">左右拖</span><span>方块跟着手指移动</span></li>
-          <li><span class="g">点左半</span><span>顺时针旋转</span></li>
-          <li><span class="g">点右半</span><span>直接下坠，落到底</span></li>
+          <li><span class="g">点按</span><span>任意位置点按即可旋转</span></li>
           <li><span class="g">长按</span><span>按住加速下落，松手停</span></li>
         </ul>
         <button class="ov-btn" id="ovBtn">开始游戏</button>
-        <p class="ov-tip" id="ovTip">电脑可用方向键 / 空格操作</p>
+        <p class="ov-tip" id="ovTip">电脑可用方向键操作</p>
       </div>
     </div>
   </main>
 
   <footer id="hints">
     <span class="chip"><b>拖动</b> 移动</span>
-    <span class="chip"><b>点左半</b> 旋转</span>
-    <span class="chip"><b>点右半</b> 直落</span>
+    <span class="chip"><b>点按</b> 旋转</span>
     <span class="chip"><b>长按</b> 加速下落</span>
   </footer>
 </div>
@@ -400,7 +398,6 @@ var sfx = {
   move:  function(){ var n = performance.now(); if (n - lastMoveSfx < 35) return; lastMoveSfx = n; tone(190, 0.03, 'sine', 0.012); },
   rotate:function(){ tone(330, 0.045, 'sine', 0.03); },
   lock:  function(){ tone(135, 0.07, 'triangle', 0.05); },
-  hard:  function(){ tone(160, 0.13, 'sawtooth', 0.045, 0, 55); tone(80, 0.1, 'square', 0.03); },
   clear: function(){ [523,659,784].forEach(function(f,i){ tone(f, 0.09, 'square', 0.03, i * 0.045); }); },
   tetris:function(){ [523,659,784,1046,1319].forEach(function(f,i){ tone(f, 0.12, 'square', 0.035, i * 0.055); }); },
   level: function(){ [392,523,659,784].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.07); }); },
@@ -436,11 +433,6 @@ function isColliding(type, rot, x, y){
 }
 function groundedNow(){
   return !!current && isColliding(current.type, current.rot, current.x, current.y + 1);
-}
-function ghostY(p){
-  var y = p.y;
-  while (!isColliding(p.type, p.rot, p.x, y + 1)) y++;
-  return y;
 }
 function spawn(forcedType){
   ensureQueue();
@@ -555,17 +547,6 @@ function finishClear(){
   updateHUD();
   spawnNext();
 }
-function hardDrop(){
-  if (!current || clearingRows) return;
-  var gy = ghostY(current);
-  var dist = gy - current.y;
-  if (dist > 0) score += dist * 2;
-  current.y = gy;
-  sfx.hard();
-  spawnLandingParticles(current);
-  lockPiece();
-  updateHUD();
-}
 /* ================= 速度 ================= */
 function gravityMs(){
   var sec = Math.pow(0.8 - (level - 1) * 0.007, level - 1);
@@ -577,20 +558,6 @@ function softMs(){
 function isSoftDropping(){ return softKey || softGesture; }
 
 /* ================= 粒子 ================= */
-function spawnLandingParticles(p){
-  var cells = cellsOf(p.type, p.rot, p.x, p.y);
-  cells.forEach(function(c){
-    if (c.y < 0) return;
-    for (var i = 0; i < 2; i++){
-      particles.push({
-        x: (c.x + 0.5) * cellPx, y: (c.y + 0.85) * cellPx,
-        vx: (Math.random() - 0.5) * 120, vy: -(40 + Math.random() * 110),
-        life: 0, max: 0.35 + Math.random() * 0.25,
-        size: 1.6 + Math.random() * 2.2, color: COLORS[p.type].base
-      });
-    }
-  });
-}
 function spawnClearParticle(cx, ry, type){
   particles.push({
     x: (cx + Math.random()) * cellPx, y: (ry + 0.5) * cellPx,
@@ -777,7 +744,7 @@ function showOverlay(kind){
     ovDesc.textContent = '没有按钮，全靠手指。在棋盘上拖动、点按、滑动即可操作。';
     ovStats.hidden = true;
     ovBtn.textContent = '开始游戏';
-    ovTip.textContent = '电脑可用方向键 / 空格操作';
+    ovTip.textContent = '电脑可用方向键操作';
     overlayAction = startGame;
   } else if (kind === 'paused'){
     ovTitle.innerHTML = '已<span class="thin">暂停</span>';
@@ -794,7 +761,7 @@ function showOverlay(kind){
     $('ovLines').textContent = String(lines);
     $('ovBest').textContent = best.toLocaleString();
     ovBtn.textContent = '再来一局';
-    ovTip.textContent = '小提示：点左半边旋转、点右半边直落，贴边旋转有踢墙辅助';
+    ovTip.textContent = '小提示：点任意位置旋转，贴边旋转有踢墙辅助';
     overlayAction = startGame;
   }
 }
@@ -869,8 +836,7 @@ if (muted) $('soundBtn').classList.add('is-muted');
 
 /* ================= 手势（核心：无按钮操作） =================
    左右拖动          → 相对移动（手指划多少格走多少格）
-   点按棋盘左半边    → 顺时针旋转
-   点按棋盘右半边    →直接下坠（硬降落到底并锁定）
+   点按任意位置      → 顺时针旋转
    长按（停留≥220ms）→ 按住期间加速下落，松手停止
 ====================================================== */
 var gesture = null;
@@ -890,12 +856,10 @@ boardWrap.addEventListener('pointerdown', function(e){
   if (state !== 'playing' || gesture) return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   try { boardWrap.setPointerCapture(e.pointerId); } catch(err){}
-  var rect = boardCanvas.getBoundingClientRect();
   gesture = {
     id: e.pointerId,
     startX: e.clientX, startY: e.clientY,
     startTime: performance.now(),
-    centerX: rect.left + rect.width / 2,
     appliedX: 0,
     maxDist: 0,
     lastX: e.clientX, lastY: e.clientY,
@@ -950,10 +914,7 @@ function endGesture(e, cancelled){
   if (current.id !== g.pieceId) return; /* 手势期间方块已换，点按类操作不误触新方块 */
 
   var dur = performance.now() - g.startTime;
-  if (dur < 300 && g.maxDist < 16){
-    if (e.clientX < g.centerX) rotate(1); /* 点左半边 → 旋转 */
-    else hardDrop();                      /* 点右半边 → 直接下坠 */
-  }
+  if (dur < 300 && g.maxDist < 16) rotate(1); /* 点任意位置 → 旋转 */
 }
 boardWrap.addEventListener('pointerup', function(e){ endGesture(e, false); });
 boardWrap.addEventListener('pointercancel', function(e){ endGesture(e, true); });
@@ -981,7 +942,6 @@ document.addEventListener('keydown', function(e){
   else if (code === 'ArrowRight'){ tryShift(1); }
   else if (code === 'ArrowDown'){ softKey = true; }
   else if (code === 'ArrowUp' || code === 'KeyX'){ if (!e.repeat) rotate(1); }
-  else if (code === 'Space'){ if (!e.repeat) hardDrop(); }
   else if (code === 'KeyM'){ $('soundBtn').click(); }
 });
 document.addEventListener('keyup', function(e){
@@ -1011,7 +971,7 @@ function loop(now){
       } else {
         lockTimer = 0;
         var soft = isSoftDropping();
-        /* 刚进入加速下落时清零重力累积，避免把常速攒下的时间一次性兑换成瞬间直落 */
+        /* 刚进入加速下落时清零重力累积，避免把常速攒下的时间一次性兑换成瞬间下落 */
         if (soft && !prevSoft) dropAcc = 0;
         prevSoft = soft;
         var interval = soft ? softMs() : gravityMs();
