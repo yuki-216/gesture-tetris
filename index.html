@@ -620,9 +620,10 @@ function lockPiece(){
     clearingRows = full; clearTimer = 0; crumbleCol = 0; chainLevel = 0;
     sfx.crumble(full.length === 4, 1);
   } else {
+    /* 尚未消行、未进入结算：单列不下落，直接生成新块 */
     combo = -1;
     chainLevel = 0;
-    if (!applyColumnGravity()) spawnNext();
+    spawnNext();
   }
   drawPreviews();
 }
@@ -665,8 +666,11 @@ function findFullRows(){
   }
   return full;
 }
-/* 单色列自动下坠：某列只剩一种颜色且下方有空洞时，整列塌落到底补洞 */
+/* 单色列自动下坠：某列只剩一种颜色且下方有空洞时，整列塌落到底补洞。
+   前提：必须已进入结算（至少消过一行，chainLevel≥1）——它只能作为
+   后续连锁的累进奖励，首次落定（未消行）时绝不触发。 */
 function applyColumnGravity(){
+  if (chainLevel < 1) return false;
   var anims = [];
   for (var x = 0; x < COLS; x++){
     var cells = [], seen = {};
