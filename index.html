@@ -285,7 +285,7 @@ header{
 'use strict';
 /* ================= 常量与方块定义（SRS） ================= */
 var COLS = 10, ROWS = 20;
-var LOCK_DELAY = 500, CLEAR_MS = 180, MAX_LOCK_RESETS = 15;
+var LOCK_DELAY = 500, CLEAR_MS = 680, SWEEP_MS = 440, FALL_MS = 280, MAX_LOCK_RESETS = 15;
 
 var COLORS = {
   I:{base:'#22d3ee', light:'#a5f3fc', dark:'#0e7490'},
@@ -370,7 +370,8 @@ try {
 } catch(e){}
 
 var state = 'ready'; /* ready | playing | paused | gameover */
-var clearingRows = null, clearTimer = 0;
+var clearingRows = null, clearTimer = 0, crumbleCol = 0, chainLevel = 0, fallTimer = 0;
+var fallingAnims = [], fallTargets = {};
 var dropAcc = 0, lockTimer = 0, lockResets = 0, prevSoft = false;
 var softKey = false, softGesture = false;
 var particles = [];
@@ -404,19 +405,56 @@ function tone(freq, dur, type, vol, delay, slideTo, music){
   o.connect(g); g.connect(audioCtx.destination);
   o.start(t0); o.stop(t0 + dur + 0.02);
 }
+/* 噪声合成（敲砖/粉末碎裂）：白噪声经滤波器整形，替代简单的叮咚音 */
+var noiseBuf = null;
+function ensureNoise(){
+  if (noiseBuf || !audioCtx) return;
+  noiseBuf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 0.5), audioCtx.sampleRate);
+  var d = noiseBuf.getChannelData(0);
+  for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function noiseBurst(dur, vol, freq, filterType, delay, q){
+  if (!audioCtx || sfxMuted) return;
+  ensureNoise();
+  if (!noiseBuf) return;
+  var t0 = audioCtx.currentTime + (delay || 0);
+  var src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  src.playbackRate.value = 0.85 + Math.random() * 0.4;
+  var f = audioCtx.createBiquadFilter();
+  f.type = filterType || 'bandpass';
+  f.frequency.value = freq || 1000;
+  f.Q.value = q || 0.9;
+  var g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol || 0.05, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+  src.start(t0, Math.random() * 0.25);
+  src.stop(t0 + dur + 0.05);
+}
 var sfx = {
   move:  function(){ var n = performance.now(); if (n - lastMoveSfx < 35) return; lastMoveSfx = n; tone(190, 0.03, 'sine', 0.012); },
   rotate:function(){ tone(330, 0.045, 'sine', 0.03); },
   kick:  function(){ tone(210, 0.06, 'square', 0.03, 0, 320); tone(420, 0.05, 'sine', 0.02, 0.03); },
   spawn: function(){ tone(720, 0.025, 'sine', 0.01); },
-  lock:  function(){ tone(135, 0.07, 'triangle', 0.05); },
-  clear: function(comboLv, n){
-    var f = 523 * Math.pow(1.059463, Math.min(Math.max(comboLv || 0, 0), 12));
-    var notes = [f, f * 1.26, f * 1.5];
-    if (n >= 3) notes.push(f * 2);
-    notes.forEach(function(x, i){ tone(x, 0.09, 'square', 0.03, i * 0.045); });
+  lock:  function(){ tone(135, 0.07, 'triangle', 0.05); noiseBurst(0.05, 0.035, 1500, 'bandpass', 0); },
+  crumble: function(big, chain){
+    /* 敲砖：短促低频闷击 + 高频碎裂；随后扫沙声从左往右跟随扫除波前 */
+    tone(165, 0.12, 'triangle', 0.11, 0, 62);
+    noiseBurst(0.09, 0.07, 2400, 'highpass', 0);
+    noiseBurst(0.42, 0.045, 900, 'bandpass', 0.03, 0.7);
+    for (var i = 0; i < COLS; i++) noiseBurst(0.05, 0.026, 1700 + i * 130, 'highpass', 0.04 + i * (SWEEP_MS / 1000 / COLS));
+    if (big){
+      tone(92, 0.32, 'triangle', 0.13, 0.02, 38);
+      for (var j = 0; j < 7; j++) noiseBurst(0.07, 0.045, 1200 + Math.random() * 2200, 'bandpass', Math.random() * 0.4);
+    }
+    if (chain > 1) tone(520 + chain * 60, 0.09, 'sine', 0.03, 0.05);
   },
-  tetris:function(){ [523,659,784,1046,1319].forEach(function(f,i){ tone(f, 0.12, 'square', 0.035, i * 0.055); }); },
+  columnDrop: function(){
+    noiseBurst(0.3, 0.04, 520, 'bandpass', 0, 0.8);
+    tone(130, 0.16, 'triangle', 0.07, 0.2, 52);
+    noiseBurst(0.08, 0.05, 800, 'lowpass', 0.22);
+  },
   level: function(){ [392,523,659,784].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.07); }); },
   start: function(){ [262,392,523,659].forEach(function(f,i){ tone(f, 0.1, 'triangle', 0.04, i * 0.06); }); },
   pause: function(){ tone(440, 0.07, 'sine', 0.035); tone(330, 0.09, 'sine', 0.035, 0.07); },
@@ -578,13 +616,13 @@ function lockPiece(){
     if (rowFull) full.push(y);
   }
   if (full.length){
-    clearingRows = full; clearTimer = 0;
-    full.forEach(function(ry){
-      for (var cx = 0; cx < COLS; cx++) spawnClearParticle(cx, ry, board[ry][cx]);
-    });
+    /* 进入扫除结算：动画播完（行塌陷+可能的单列下坠连锁）才生成新块 */
+    clearingRows = full; clearTimer = 0; crumbleCol = 0; chainLevel = 0;
+    sfx.crumble(full.length === 4, 1);
   } else {
     combo = -1;
-    spawnNext();
+    chainLevel = 0;
+    if (!applyColumnGravity()) spawnNext();
   }
   drawPreviews();
 }
@@ -593,9 +631,10 @@ function finishClear(){
   board = board.filter(function(_, y){ return clearingRows.indexOf(y) === -1; });
   while (board.length < ROWS) board.unshift(new Array(COLS).fill(null));
   clearingRows = null;
+  chainLevel += 1;
 
   var base = [0,100,300,500,800][n];
-  var pts = base * level;
+  var pts = base * level * chainLevel;
   var isTetris = (n === 4);
   var wasB2b = isTetris && b2b;
   if (wasB2b) pts = Math.floor(pts * 1.5);
@@ -610,10 +649,60 @@ function finishClear(){
   level = newLevel;
   if (score > best){ best = score; try { localStorage.setItem('gesture-tetris-best', String(best)); } catch(e){} }
 
-  if (isTetris){ sfx.tetris(); showToast('TETRIS!', '+' + pts.toLocaleString() + (wasB2b ? ' · 背靠背' : '')); }
-  else { sfx.clear(combo, n); showToast('+' + pts.toLocaleString(), combo > 0 ? '连击 x' + combo : (n >= 3 ? n + ' 行消除' : '')); }
+  if (isTetris){ showToast('TETRIS!', '+' + pts.toLocaleString() + (wasB2b ? ' · 背靠背' : '') + (chainLevel > 1 ? ' · 连锁x' + chainLevel : '')); }
+  else { showToast('+' + pts.toLocaleString(), chainLevel > 1 ? '连锁 x' + chainLevel : (combo > 0 ? '连击 x' + combo : (n >= 3 ? n + ' 行消除' : ''))); }
   if (leveled){ sfx.level(); setTimeout(function(){ showToast('LEVEL ' + level, '速度提升'); }, 650); }
   updateHUD();
+  /* 行塌陷后结算单列下坠：有下坠动画则等其落定再查满行，否则直接结束结算 */
+  if (!applyColumnGravity()) endResolve();
+}
+function findFullRows(){
+  var full = [];
+  for (var y = 0; y < ROWS; y++){
+    var rowFull = true;
+    for (var x = 0; x < COLS; x++) if (!board[y][x]){ rowFull = false; break; }
+    if (rowFull) full.push(y);
+  }
+  return full;
+}
+/* 单色列自动下坠：某列只剩一种颜色且下方有空洞时，整列塌落到底补洞 */
+function applyColumnGravity(){
+  var anims = [];
+  for (var x = 0; x < COLS; x++){
+    var cells = [], seen = {};
+    for (var y = 0; y < ROWS; y++){
+      if (board[y][x]){ cells.push({y: y, type: board[y][x]}); seen[board[y][x]] = true; }
+    }
+    if (!cells.length || Object.keys(seen).length !== 1) continue;
+    var moves = [];
+    for (var i = cells.length - 1, wy = ROWS - 1; i >= 0; i--, wy--){
+      if (cells[i].y !== wy) moves.push({x: x, fromY: cells[i].y, toY: wy, type: cells[i].type});
+    }
+    if (!moves.length) continue;
+    for (var r = 0; r < ROWS; r++) board[r][x] = null;
+    cells.forEach(function(c, idx){ board[ROWS - cells.length + idx][x] = c.type; });
+    anims.push.apply(anims, moves);
+  }
+  if (anims.length){
+    fallingAnims = anims;
+    fallTargets = {};
+    anims.forEach(function(a){ fallTargets[a.x + ',' + a.toY] = true; });
+    fallTimer = 0;
+    sfx.columnDrop();
+  }
+  return anims.length > 0;
+}
+function afterFall(){
+  var full = findFullRows();
+  if (full.length){
+    clearingRows = full; clearTimer = 0; crumbleCol = 0;
+    sfx.crumble(full.length === 4, chainLevel + 1);
+  } else {
+    endResolve();
+  }
+}
+function endResolve(){
+  chainLevel = 0;
   spawnNext();
 }
 /* ================= 速度 ================= */
@@ -627,13 +716,28 @@ function softMs(){
 function isSoftDropping(){ return softKey || softGesture; }
 
 /* ================= 粒子 ================= */
-function spawnClearParticle(cx, ry, type){
-  particles.push({
-    x: (cx + Math.random()) * cellPx, y: (ry + 0.5) * cellPx,
-    vx: (Math.random() - 0.5) * 60, vy: -(30 + Math.random() * 90),
-    life: 0, max: 0.45 + Math.random() * 0.3,
-    size: 2 + Math.random() * 2.6, color: COLORS[type] ? COLORS[type].base : '#ffffff'
-  });
+/* 波前扫过一列时，该列的格子粉末化：本色碎片 + 金币碎屑 + 白色火星，向下飘落 */
+function spawnCrumbleCell(cx, ry, type){
+  var base = COLORS[type] ? COLORS[type].base : '#ffffff';
+  for (var i = 0; i < 10; i++){
+    var r = Math.random();
+    particles.push({
+      x: (cx + Math.random()) * cellPx, y: (ry + Math.random()) * cellPx,
+      vx: 10 + Math.random() * 110, vy: -(20 + Math.random() * 80),
+      rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 9,
+      life: 0, max: 0.55 + Math.random() * 0.45,
+      size: 2 + Math.random() * 3.8,
+      color: r < 0.58 ? base : (r < 0.85 ? '#ffd76a' : '#ffffff'),
+      rect: Math.random() < 0.65
+    });
+  }
+}
+function updateCrumble(timer){
+  var front = Math.min(COLS, Math.floor(timer / SWEEP_MS * COLS) + 1);
+  while (crumbleCol < front && crumbleCol < COLS){
+    clearingRows.forEach(function(ry){ spawnCrumbleCell(crumbleCol, ry, board[ry][crumbleCol]); });
+    crumbleCol++;
+  }
 }
 function updateParticles(dtSec){
   for (var i = particles.length - 1; i >= 0; i--){
@@ -642,8 +746,9 @@ function updateParticles(dtSec){
     if (p.life >= p.max){ particles.splice(i, 1); continue; }
     p.vy += 520 * dtSec;
     p.x += p.vx * dtSec; p.y += p.vy * dtSec;
+    if (p.rect) p.rot += p.vr * dtSec;
   }
-  if (particles.length > 220) particles.splice(0, particles.length - 220);
+  if (particles.length > 420) particles.splice(0, particles.length - 420);
 }
 
 /* ================= 绘制 ================= */
@@ -710,16 +815,27 @@ function draw(){
     }
   }
 
-  /* 已落下 */
+  /* 已落下（含扫除中的行：波前扫过的列已粉末化不再绘制，波前处高亮；单列下坠的方块单独绘制） */
+  var sweepFront = clearingRows ? Math.min(COLS, clearTimer / SWEEP_MS * COLS) : 0;
   for (var y = 0; y < ROWS; y++) for (var x = 0; x < COLS; x++){
-    if (board[y][x]) drawBlock(ctx, x * cellPx, y * cellPx, cellPx, board[y][x]);
+    if (!board[y][x]) continue;
+    var inClearRow = clearingRows && clearingRows.indexOf(y) !== -1;
+    if (inClearRow && x < sweepFront - 0.75) continue;
+    if (fallTargets[x + ',' + y]) continue;
+    drawBlock(ctx, x * cellPx, y * cellPx, cellPx, board[y][x]);
+    if (inClearRow && x >= sweepFront - 1 && x < sweepFront + 0.5){
+      ctx.fillStyle = 'rgba(255,255,255,.35)';
+      ctx.fillRect(x * cellPx, y * cellPx, cellPx, cellPx);
+    }
   }
 
-  /* 消行闪光 */
-  if (clearingRows){
-    var a = 0.65 * (1 - clearTimer / CLEAR_MS);
-    ctx.fillStyle = 'rgba(255,255,255,' + Math.max(0, a).toFixed(3) + ')';
-    clearingRows.forEach(function(ry){ ctx.fillRect(0, ry * cellPx, boardW, cellPx); });
+  /* 单列下坠动画：方块加速落向目标格 */
+  if (fallingAnims.length){
+    var fp = Math.min(1, fallTimer / FALL_MS);
+    var fe = fp * fp;
+    fallingAnims.forEach(function(a){
+      drawBlock(ctx, a.x * cellPx, (a.fromY + (a.toY - a.fromY) * fe) * cellPx, cellPx, a.type);
+    });
   }
 
   /* 当前方块 */
@@ -738,13 +854,21 @@ function draw(){
     ctx.restore();
   }
 
-  /* 粒子 */
+  /* 粒子：粉末碎片为旋转小矩形，金币碎屑为圆点 */
   particles.forEach(function(p){
     ctx.globalAlpha = Math.max(0, 1 - p.life / p.max);
     ctx.fillStyle = p.color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-    ctx.fill();
+    if (p.rect){
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot || 0);
+      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.72);
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
   });
   ctx.globalAlpha = 1;
 }
@@ -852,7 +976,8 @@ function startGame(){
   queue = [];
   current = null;
   score = 0; lines = 0; level = 1; combo = -1; b2b = false;
-  clearingRows = null; clearTimer = 0;
+  clearingRows = null; clearTimer = 0; crumbleCol = 0; chainLevel = 0; fallTimer = 0;
+  fallingAnims = []; fallTargets = {};
   dropAcc = 0; lockTimer = 0; lockResets = 0; prevSoft = false;
   softKey = false; softGesture = false;
   particles = [];
@@ -1057,7 +1182,11 @@ function loop(now){
     updateParticles(dt / 1000);
     if (clearingRows){
       clearTimer += dt;
+      updateCrumble(clearTimer);
       if (clearTimer >= CLEAR_MS) finishClear();
+    } else if (fallingAnims.length){
+      fallTimer += dt;
+      if (fallTimer >= FALL_MS){ fallingAnims = []; fallTargets = {}; afterFall(); }
     } else if (current){
       if (groundedNow()){
         lockTimer += dt;
