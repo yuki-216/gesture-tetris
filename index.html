@@ -464,23 +464,18 @@ var sfx = {
   over:  function(){ [440,349,262,196].forEach(function(f,i){ tone(f, 0.18, 'triangle', 0.045, i * 0.14); }); }
 };
 
-/* ================= 背景音乐（合成循环，轻快八音盒风，速度随堆叠高度） =================
-   高度 0 → 76 BPM，堆得越高略快，封顶 104 BPM，且速度平滑过渡不突变；
-   C–Am–F–G 四小节明亮分解和弦 + C 大调五声音阶轻旋律，去掉低频鼓点；暂停/结束/静音时自动停。 */
-var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 76;
+/* ================= 背景音乐（合成循环，舒缓氛围风，放松解压向） =================
+   不再有短促重复的旋律音（无“嘟嘟嘟”），改用长音铺底（pad）+ 稀疏风铃点缀，
+   节奏极慢、不刺激；堆得越高仅轻微变快（48→64 BPM），平滑过渡；
+   暂停/结束/静音时自动停。 */
+var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 48;
 var MUSIC_CHORDS = [
-  {root: 261.63, tri: [0, 4, 7]},   /* C  */
-  {root: 220.00, tri: [0, 3, 7]},   /* Am */
-  {root: 174.61, tri: [0, 4, 7]},   /* F  */
-  {root: 196.00, tri: [0, 4, 7]}    /* G  */
+  {root: 130.81, tri: [0, 4, 7, 11]},   /* Cmaj7 */
+  {root: 110.00, tri: [0, 3, 7, 10]},   /* Am7   */
+  {root: 87.31,  tri: [0, 4, 7, 11]},   /* Fmaj7 */
+  {root: 98.00,  tri: [0, 4, 7, 14]}    /* Gadd9 */
 ];
-var MUSIC_ARP = [0, 1, 2, 3, 2, 1, 2, 1]; /* 分解和弦音级（3 = 高八度根音） */
-var MUSIC_TUNE = [
-  4, 7, 9, 7, 4, 2, 0, 2,
-  4, 9, 7, 4, 2, 4, 7, 9,
-  0, 2, 4, 7, 9, 7, 4, 2,
-  2, 4, 7, 4, 2, 0, -3, 0
-]; /* 相对 C5 的半音偏移，C 大调五声音阶 */
+var MUSIC_CHIMES = [0, 2, 4, 7, 9, 12]; /* C 大调五声音阶（相对 C5 的半音） */
 function stackHeight(){
   for (var y = 0; y < ROWS; y++){
     for (var x = 0; x < COLS; x++) if (board[y][x]) return ROWS - y;
@@ -488,37 +483,62 @@ function stackHeight(){
   return 0;
 }
 function bpmForHeight(h){
-  return Math.min(76 + h * 1.4, 104);
+  return Math.min(48 + h * 0.8, 64);
+}
+/* 长音铺底：两个微失谐振荡器叠加，慢起慢落，像温暖的和声背景 */
+function padTone(freq, dur, vol, delay){
+  if (!audioCtx || bgmMuted) return;
+  var t0 = audioCtx.currentTime + (delay || 0);
+  var g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + Math.min(1.4, dur * 0.35));
+  g.gain.setValueAtTime(vol, t0 + Math.max(0.2, dur * 0.55));
+  g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+  var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
+  o1.type = 'sine'; o1.frequency.value = freq;
+  o2.type = 'triangle'; o2.frequency.value = freq * 1.002;
+  g2.gain.value = 0.32;
+  o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(audioCtx.destination);
+  o1.start(t0); o2.start(t0); o1.stop(t0 + dur + 0.05); o2.stop(t0 + dur + 0.05);
+}
+/* 风铃点缀：柔和正弦、长衰减，稀疏地飘一两声 */
+function chimeTone(freq, delay, vol){
+  if (!audioCtx || bgmMuted) return;
+  var t0 = audioCtx.currentTime + (delay || 0);
+  var g = audioCtx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.05);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.6);
+  var o = audioCtx.createOscillator();
+  o.type = 'sine'; o.frequency.value = freq;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start(t0); o.stop(t0 + 2.7);
 }
 function scheduleMusicStep(step, t, stepDur){
-  var s = step % 8;
-  var chord = MUSIC_CHORDS[Math.floor(step / 8) % 4];
+  var chord = MUSIC_CHORDS[step % MUSIC_CHORDS.length];
   var delay = Math.max(0, t - audioCtx.currentTime);
-  /* 分解和弦：柔和三角波，音头轻、余音短，不堆低频重拍 */
-  var idx = MUSIC_ARP[s];
-  var semis = idx === 3 ? 12 : chord.tri[idx];
-  tone(chord.root * Math.pow(2, semis / 12), stepDur * 1.35, 'triangle', 0.024, delay, null, true);
-  /* 高八度泛音，点心八音盒的亮 */
-  tone(chord.root * 2 * Math.pow(2, semis / 12), stepDur * 0.55, 'sine', 0.006, delay, null, true);
-  /* 轻旋律：C 大调五声音阶，隔拍与弱位置轻拨 */
-  if (s % 2 === 0 || s === 3 || s === 5){
-    var m = MUSIC_TUNE[step % 32];
-    var mf = 523.25 * Math.pow(2, m / 12);
-    tone(mf, stepDur * 1.6, 'sine', 0.016, delay, null, true);
-    if (s === 0) tone(mf * 2, stepDur * 0.7, 'triangle', 0.005, delay, null, true);
+  /* 长音和弦铺底：每个音持续一整个和弦时段并带重叠释音 */
+  for (var i = 0; i < chord.tri.length; i++){
+    var f = chord.root * Math.pow(2, chord.tri[i] / 12);
+    padTone(f, stepDur * 1.45, 0.014, delay + i * 0.04);
   }
+  /* 稀疏风铃：每段和弦只飘两声，错开位置，音高取自和弦高音与五声音阶 */
+  var c1 = chord.root * 4 * Math.pow(2, chord.tri[(step * 2) % chord.tri.length] / 12);
+  chimeTone(c1, delay + stepDur * 0.18, 0.012);
+  var c2 = 523.25 * Math.pow(2, MUSIC_CHIMES[(step * 2 + 3) % MUSIC_CHIMES.length] / 12);
+  chimeTone(c2, delay + stepDur * 0.72, 0.008);
 }
 function startMusic(){
   if (!audioCtx || bgmMuted || musicTimer) return;
   musicStep = 0;
-  musicBpm = 76;
+  musicBpm = 48;
   musicNextTime = audioCtx.currentTime + 0.06;
   musicTimer = setInterval(function(){
     if (!audioCtx) return;
     /* 速度向目标值平滑靠近（约 2 秒时间常数），避免高度变化时节奏突跳 */
     musicBpm += (bpmForHeight(stackHeight()) - musicBpm) * 0.04;
     while (musicNextTime < audioCtx.currentTime + 0.18){
-      var stepDur = 30 / musicBpm;
+      var stepDur = 240 / musicBpm; /* 一段和弦 4 拍（每拍 60/bpm 秒） */
       scheduleMusicStep(musicStep, musicNextTime, stepDur);
       musicNextTime += stepDur;
       musicStep++;
