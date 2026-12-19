@@ -666,26 +666,89 @@ function findFullRows(){
   }
   return full;
 }
-/* 单色列自动下坠：某列只剩一种颜色且下方有空洞时，整列塌落到底补洞。
+/* 同色刚体自动下坠：同色 4-邻接的方块连成一个刚体连通块（不再按列切段）。
+   只有同时满足以下两点的连通块才会整体下落到最低稳定位置：
+   1) 整体下方悬空、可以整体下移（横向连成一体或搭在其他方块上的块不动，不会撕裂）；
+   2) 它的正上方没有任何别的方块/刚体压着（否则下落会抽空下层、造成上方混乱）。
    前提：必须已进入结算（至少消过一行，chainLevel≥1）——它只能作为
    后续连锁的累进奖励，首次落定（未消行）时绝不触发。 */
 function applyColumnGravity(){
   if (chainLevel < 1) return false;
+  var x, y, yy, i, c;
+  /* 记录每个方块的原始行号，用于下落动画 */
+  var origY = [];
+  for (y = 0; y < ROWS; y++){
+    origY[y] = [];
+    for (x = 0; x < COLS; x++) origY[y][x] = y;
+  }
+  var movedAny = false, guard = ROWS * COLS + 10;
+  while (guard-- > 0){
+    /* 识别当前所有同色连通块 */
+    var compId = [], comps = [];
+    for (y = 0; y < ROWS; y++) compId[y] = new Array(COLS).fill(-1);
+    for (y = ROWS - 1; y >= 0; y--){
+      for (x = 0; x < COLS; x++){
+        if (!board[y][x] || compId[y][x] !== -1) continue;
+        var t = board[y][x], cid = comps.length;
+        var stack = [{x: x, y: y}], cells = [];
+        compId[y][x] = cid;
+        while (stack.length){
+          var p = stack.pop();
+          cells.push(p);
+          if (p.x + 1 < COLS && board[p.y][p.x + 1] === t && compId[p.y][p.x + 1] === -1){
+            compId[p.y][p.x + 1] = cid; stack.push({x: p.x + 1, y: p.y});
+          }
+          if (p.x - 1 >= 0 && board[p.y][p.x - 1] === t && compId[p.y][p.x - 1] === -1){
+            compId[p.y][p.x - 1] = cid; stack.push({x: p.x - 1, y: p.y});
+          }
+          if (p.y + 1 < ROWS && board[p.y + 1][p.x] === t && compId[p.y + 1][p.x] === -1){
+            compId[p.y + 1][p.x] = cid; stack.push({x: p.x, y: p.y + 1});
+          }
+          if (p.y - 1 >= 0 && board[p.y - 1][p.x] === t && compId[p.y - 1][p.x] === -1){
+            compId[p.y - 1][p.x] = cid; stack.push({x: p.x, y: p.y - 1});
+          }
+        }
+        comps.push({type: t, cells: cells});
+      }
+    }
+    /* 选一个能整体下移、上方无压块、且位置最低的刚体块，一次落到底 */
+    var pick = null, pickDist = 0, pickBottom = -1;
+    for (c = 0; c < comps.length; c++){
+      var comp = comps[c], dist = ROWS, bottom = -1, covered = false;
+      for (i = 0; i < comp.cells.length; i++){
+        var cc = comp.cells[i];
+        if (cc.y > bottom) bottom = cc.y;
+        /* 上方若压着不属于本刚体的方块，则整块不能下坠 */
+        if (cc.y > 0 && board[cc.y - 1][cc.x] && compId[cc.y - 1][cc.x] !== c){ covered = true; break; }
+        yy = cc.y + 1;
+        while (yy < ROWS){
+          if (board[yy][cc.x] && compId[yy][cc.x] !== c) break;
+          yy++;
+        }
+        var gap = yy - 1 - cc.y;
+        if (gap < dist) dist = gap;
+      }
+      if (!covered && dist > 0 && bottom > pickBottom){ pickBottom = bottom; pick = comp; pickDist = dist; }
+    }
+    if (!pick) break;
+    /* 整体下落 pickDist 格 */
+    var moving = [];
+    for (i = 0; i < pick.cells.length; i++){
+      var mc = pick.cells[i];
+      moving.push({x: mc.x, y: mc.y, oy: origY[mc.y][mc.x]});
+    }
+    for (i = 0; i < moving.length; i++) board[moving[i].y][moving[i].x] = null;
+    for (i = 0; i < moving.length; i++){
+      var ny = moving[i].y + pickDist;
+      board[ny][moving[i].x] = pick.type;
+      origY[ny][moving[i].x] = moving[i].oy;
+    }
+    movedAny = true;
+  }
+  if (!movedAny) return false;
   var anims = [];
-  for (var x = 0; x < COLS; x++){
-    var cells = [], seen = {};
-    for (var y = 0; y < ROWS; y++){
-      if (board[y][x]){ cells.push({y: y, type: board[y][x]}); seen[board[y][x]] = true; }
-    }
-    if (!cells.length || Object.keys(seen).length !== 1) continue;
-    var moves = [];
-    for (var i = cells.length - 1, wy = ROWS - 1; i >= 0; i--, wy--){
-      if (cells[i].y !== wy) moves.push({x: x, fromY: cells[i].y, toY: wy, type: cells[i].type});
-    }
-    if (!moves.length) continue;
-    for (var r = 0; r < ROWS; r++) board[r][x] = null;
-    cells.forEach(function(c, idx){ board[ROWS - cells.length + idx][x] = c.type; });
-    anims.push.apply(anims, moves);
+  for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++){
+    if (board[y][x] && origY[y][x] !== y) anims.push({x: x, fromY: origY[y][x], toY: y, type: board[y][x]});
   }
   if (anims.length){
     fallingAnims = anims;
