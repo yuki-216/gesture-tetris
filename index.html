@@ -464,12 +464,23 @@ var sfx = {
   over:  function(){ [440,349,262,196].forEach(function(f,i){ tone(f, 0.18, 'triangle', 0.045, i * 0.14); }); }
 };
 
-/* ================= 背景音乐（合成循环，速度随堆叠高度） =================
-   高度 0 → 72 BPM，堆得越高略快，封顶 102 BPM，且速度平滑过渡不突变；
-   Am–F–C–G 四小节低音线 + 弱拍碎音拨弦，暂停/结束/静音时自动停。 */
-var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 72;
-var MUSIC_ROOTS = [110, 87.31, 130.81, 98]; /* A2 / F2 / C3 / G2 */
-var MUSIC_MELODY = [0, 3, 5, 7, 5, 3, 2, 3]; /* 小调五声音阶偏移（半音） */
+/* ================= 背景音乐（合成循环，轻快八音盒风，速度随堆叠高度） =================
+   高度 0 → 76 BPM，堆得越高略快，封顶 104 BPM，且速度平滑过渡不突变；
+   C–Am–F–G 四小节明亮分解和弦 + C 大调五声音阶轻旋律，去掉低频鼓点；暂停/结束/静音时自动停。 */
+var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 76;
+var MUSIC_CHORDS = [
+  {root: 261.63, tri: [0, 4, 7]},   /* C  */
+  {root: 220.00, tri: [0, 3, 7]},   /* Am */
+  {root: 174.61, tri: [0, 4, 7]},   /* F  */
+  {root: 196.00, tri: [0, 4, 7]}    /* G  */
+];
+var MUSIC_ARP = [0, 1, 2, 3, 2, 1, 2, 1]; /* 分解和弦音级（3 = 高八度根音） */
+var MUSIC_TUNE = [
+  4, 7, 9, 7, 4, 2, 0, 2,
+  4, 9, 7, 4, 2, 4, 7, 9,
+  0, 2, 4, 7, 9, 7, 4, 2,
+  2, 4, 7, 4, 2, 0, -3, 0
+]; /* 相对 C5 的半音偏移，C 大调五声音阶 */
 function stackHeight(){
   for (var y = 0; y < ROWS; y++){
     for (var x = 0; x < COLS; x++) if (board[y][x]) return ROWS - y;
@@ -477,20 +488,30 @@ function stackHeight(){
   return 0;
 }
 function bpmForHeight(h){
-  return Math.min(72 + h * 1.5, 102);
+  return Math.min(76 + h * 1.4, 104);
 }
 function scheduleMusicStep(step, t, stepDur){
   var s = step % 8;
-  var root = MUSIC_ROOTS[Math.floor(step / 8) % 4];
+  var chord = MUSIC_CHORDS[Math.floor(step / 8) % 4];
   var delay = Math.max(0, t - audioCtx.currentTime);
-  if (s % 2 === 0) tone(s === 4 ? root * 1.5 : root, stepDur * 0.95, 'sine', 0.045, delay, null, true);
-  if (s % 2 === 1) tone(root * 2 * Math.pow(2, MUSIC_MELODY[s] / 12), stepDur * 0.8, 'triangle', 0.015, delay, null, true);
-  if (s === 7) tone(root * 4, stepDur * 0.5, 'sine', 0.007, delay, null, true);
+  /* 分解和弦：柔和三角波，音头轻、余音短，不堆低频重拍 */
+  var idx = MUSIC_ARP[s];
+  var semis = idx === 3 ? 12 : chord.tri[idx];
+  tone(chord.root * Math.pow(2, semis / 12), stepDur * 1.35, 'triangle', 0.024, delay, null, true);
+  /* 高八度泛音，点心八音盒的亮 */
+  tone(chord.root * 2 * Math.pow(2, semis / 12), stepDur * 0.55, 'sine', 0.006, delay, null, true);
+  /* 轻旋律：C 大调五声音阶，隔拍与弱位置轻拨 */
+  if (s % 2 === 0 || s === 3 || s === 5){
+    var m = MUSIC_TUNE[step % 32];
+    var mf = 523.25 * Math.pow(2, m / 12);
+    tone(mf, stepDur * 1.6, 'sine', 0.016, delay, null, true);
+    if (s === 0) tone(mf * 2, stepDur * 0.7, 'triangle', 0.005, delay, null, true);
+  }
 }
 function startMusic(){
   if (!audioCtx || bgmMuted || musicTimer) return;
   musicStep = 0;
-  musicBpm = 72;
+  musicBpm = 76;
   musicNextTime = audioCtx.currentTime + 0.06;
   musicTimer = setInterval(function(){
     if (!audioCtx) return;
