@@ -465,15 +465,15 @@ var sfx = {
 };
 
 /* ================= 背景音乐（合成循环，舒缓氛围风，放松解压向） =================
-   不再有短促重复的旋律音（无“嘟嘟嘟”），改用长音铺底（pad）+ 稀疏风铃点缀，
+   不再有短促重复的旋律音（无“嘟嘟嘟”），改用中音区长音铺底（pad）+ 稀疏风铃点缀，
    节奏极慢、不刺激；堆得越高仅轻微变快（48→64 BPM），平滑过渡；
    暂停/结束/静音时自动停。 */
 var musicTimer = null, musicNextTime = 0, musicStep = 0, musicBpm = 48;
 var MUSIC_CHORDS = [
-  {root: 130.81, tri: [0, 4, 7, 11]},   /* Cmaj7 */
-  {root: 110.00, tri: [0, 3, 7, 10]},   /* Am7   */
-  {root: 87.31,  tri: [0, 4, 7, 11]},   /* Fmaj7 */
-  {root: 98.00,  tri: [0, 4, 7, 14]}    /* Gadd9 */
+  {root: 261.63, tri: [0, 4, 7, 11]},   /* Cmaj7（C4 起，中音区，不压低频） */
+  {root: 220.00, tri: [0, 3, 7, 10]},   /* Am7   */
+  {root: 174.61, tri: [0, 4, 7, 11]},   /* Fmaj7 */
+  {root: 196.00, tri: [0, 4, 7, 14]}    /* Gadd9 */
 ];
 var MUSIC_CHIMES = [0, 2, 4, 7, 9, 12]; /* C 大调五声音阶（相对 C5 的半音） */
 function stackHeight(){
@@ -485,19 +485,19 @@ function stackHeight(){
 function bpmForHeight(h){
   return Math.min(48 + h * 0.8, 64);
 }
-/* 长音铺底：两个微失谐振荡器叠加，慢起慢落，像温暖的和声背景 */
+/* 长音铺底：两个极轻失谐的正弦叠加，慢起慢落，干净不嗡 */
 function padTone(freq, dur, vol, delay){
   if (!audioCtx || bgmMuted) return;
   var t0 = audioCtx.currentTime + (delay || 0);
   var g = audioCtx.createGain();
   g.gain.setValueAtTime(0.0001, t0);
-  g.gain.linearRampToValueAtTime(vol, t0 + Math.min(1.4, dur * 0.35));
-  g.gain.setValueAtTime(vol, t0 + Math.max(0.2, dur * 0.55));
+  g.gain.linearRampToValueAtTime(vol, t0 + Math.min(1.2, dur * 0.32));
+  g.gain.setValueAtTime(vol, t0 + Math.max(0.2, dur * 0.5));
   g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
   var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g2 = audioCtx.createGain();
   o1.type = 'sine'; o1.frequency.value = freq;
-  o2.type = 'triangle'; o2.frequency.value = freq * 1.002;
-  g2.gain.value = 0.32;
+  o2.type = 'sine'; o2.frequency.value = freq * 1.001;
+  g2.gain.value = 0.18;
   o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(audioCtx.destination);
   o1.start(t0); o2.start(t0); o1.stop(t0 + dur + 0.05); o2.stop(t0 + dur + 0.05);
 }
@@ -517,10 +517,10 @@ function chimeTone(freq, delay, vol){
 function scheduleMusicStep(step, t, stepDur){
   var chord = MUSIC_CHORDS[step % MUSIC_CHORDS.length];
   var delay = Math.max(0, t - audioCtx.currentTime);
-  /* 长音和弦铺底：每个音持续一整个和弦时段并带重叠释音 */
+  /* 长音和弦铺底：每个音持续一整个和弦时段并带重叠释音，音量压低保持通透 */
   for (var i = 0; i < chord.tri.length; i++){
     var f = chord.root * Math.pow(2, chord.tri[i] / 12);
-    padTone(f, stepDur * 1.45, 0.014, delay + i * 0.04);
+    padTone(f, stepDur * 1.45, 0.011, delay + i * 0.04);
   }
   /* 稀疏风铃：每段和弦只飘两声，错开位置，音高取自和弦高音与五声音阶 */
   var c1 = chord.root * 4 * Math.pow(2, chord.tri[(step * 2) % chord.tri.length] / 12);
