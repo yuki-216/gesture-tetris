@@ -666,10 +666,10 @@ function findFullRows(){
   }
   return full;
 }
-/* 同色刚体自动下坠：同色 4-邻接的方块连成一个刚体连通块（不再按列切段）。
-   只有同时满足以下两点的连通块才会整体下落到最低稳定位置：
-   1) 整体下方悬空、可以整体下移（横向连成一体或搭在其他方块上的块不动，不会撕裂）；
-   2) 它的正上方没有任何别的方块/刚体压着（否则下落会抽空下层、造成上方混乱）。
+/* 同色刚体自动下坠（带上方级联）：同色 4-邻接方块连成刚体连通块。
+   每轮重新计算连通块：下方整体悬空、可整体下移的刚体块整体下落；
+   它上方的方块（无论颜色/刚体归属）失去支撑后会在后续轮次跟着下落，
+   因此不再要求「正上方无压块」；每次下落后重新计算刚体连通（可能合并/分裂）。
    前提：必须已进入结算（至少消过一行，chainLevel≥1）——它只能作为
    后续连锁的累进奖励，首次落定（未消行）时绝不触发。 */
 function applyColumnGravity(){
@@ -681,7 +681,7 @@ function applyColumnGravity(){
     origY[y] = [];
     for (x = 0; x < COLS; x++) origY[y][x] = y;
   }
-  var movedAny = false, guard = ROWS * COLS + 10;
+  var movedAny = false, guard = ROWS * COLS * ROWS + 10;
   while (guard-- > 0){
     /* 识别当前所有同色连通块 */
     var compId = [], comps = [];
@@ -711,15 +711,13 @@ function applyColumnGravity(){
         comps.push({type: t, cells: cells});
       }
     }
-    /* 选一个能整体下移、上方无压块、且位置最低的刚体块，一次落到底 */
+    /* 选一个能整体下移且位置最低的刚体块（先落下方块，上方块随后失去支撑跟着落） */
     var pick = null, pickDist = 0, pickBottom = -1;
     for (c = 0; c < comps.length; c++){
-      var comp = comps[c], dist = ROWS, bottom = -1, covered = false;
+      var comp = comps[c], dist = ROWS, bottom = -1;
       for (i = 0; i < comp.cells.length; i++){
         var cc = comp.cells[i];
         if (cc.y > bottom) bottom = cc.y;
-        /* 上方若压着不属于本刚体的方块，则整块不能下坠 */
-        if (cc.y > 0 && board[cc.y - 1][cc.x] && compId[cc.y - 1][cc.x] !== c){ covered = true; break; }
         yy = cc.y + 1;
         while (yy < ROWS){
           if (board[yy][cc.x] && compId[yy][cc.x] !== c) break;
@@ -728,7 +726,7 @@ function applyColumnGravity(){
         var gap = yy - 1 - cc.y;
         if (gap < dist) dist = gap;
       }
-      if (!covered && dist > 0 && bottom > pickBottom){ pickBottom = bottom; pick = comp; pickDist = dist; }
+      if (dist > 0 && bottom > pickBottom){ pickBottom = bottom; pick = comp; pickDist = dist; }
     }
     if (!pick) break;
     /* 整体下落 pickDist 格 */
